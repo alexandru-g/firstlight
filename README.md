@@ -247,7 +247,18 @@ The target must have WoL enabled in firmware and on the NIC, e.g. `ethtool -s et
 **Auto vs manual unlock: the threat model**
 - `mode: manual` with `secret: prompt` (or `cmd:` with a password manager that needs you): the key is only released when a human runs `fl run`. Someone who steals the target's disks, or the whole target, gets ciphertext. Someone who compromises the target while it is running can read the key as it arrives. That is unavoidable once a dataset is unlocked. This is the safest setup and the reason manual mode exists.
 - `mode: auto` with `cmd:` or `env:`: the controller can unlock unattended, so encrypted data comes back after a power cut without you. The trade-off is that **anyone who controls the controller can unlock the target**. That includes its user account, its secret store, and anything that can run `fl` or read the `EnvironmentFile`. The controller has become the key. A stolen target alone is still safe, but a target that boots on the same network as a working controller unlocks itself. Prefer a separate controller, keep the controller's own disk encrypted, and scope the password-manager token to just these items.
-- Anyone who can edit `config.yaml` can change what runs as root on your targets, and where secrets are sent. Keep it owned by you and not world-writable. The CLI writes it with mode `0600`.
+- Anyone who can edit `config.yaml` can change what runs as root on your targets, and where secrets are sent. Keep it owned by you and not world-writable. A config file created by the CLI gets mode `0600`; an existing file keeps its mode.
+
+## Claude Code skill
+
+[`contrib/claude-skill/firstlight-jobs/SKILL.md`](contrib/claude-skill/firstlight-jobs/SKILL.md) teaches Claude agents how to add, test and remove jobs with `fl`: idempotent checks, auto vs manual, secret references, and local vs remote machines. Install it for every project with:
+
+```bash
+mkdir -p ~/.claude/skills/firstlight-jobs
+cp contrib/claude-skill/firstlight-jobs/SKILL.md ~/.claude/skills/firstlight-jobs/
+```
+
+It names this setup's controller (`pc`), user and paths. Adjust those for yours.
 
 ## Development
 
