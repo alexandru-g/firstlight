@@ -251,6 +251,12 @@ machines:
         return httpx.Response(204)
 
     with StateDB(tmp_path / "state.db") as db:
+        # Containers report the host kernel's boot_id/uptime, so a first sighting may count
+        # as an old, quiet boot. Seed a previous boot so the daemon sees a real boot change.
+        db.conn.execute(
+            "INSERT INTO machine_state (machine, boot_id, reachable, state, updated_at)"
+            " VALUES ('box', 'previous-boot-id', 1, 'ready', 0)"
+        )
         watcher = Watcher(
             cfg,
             ConfigStore(cfg).load,
