@@ -49,6 +49,7 @@ SSH uses your normal OpenSSH setup: `~/.ssh/config`, the agent, and **strict** `
 | `fl status [machine] [--json]` | Evaluate checks. Default: every enabled machine. Read-only. |
 | `fl run <machine> [--dry-run] [--only J] [--force J] [--yes] [--json]` | Run failing jobs in DAG order |
 | `fl watch [--once] [--log-level L] [--print-unit]` | Polling daemon |
+| `fl wake <machine> [--timeout S] [--no-run] [--yes]` | Wake-on-LAN, wait for SSH, then `fl run` |
 | `fl logs <machine> [job] [-n N] [-v] [--json]` | Run history |
 | `fl config validate` / `fl config path` | Check the config file |
 
@@ -197,6 +198,21 @@ journalctl --user -u firstlight-watch -f
 ```
 
 The unit is also in [`contrib/systemd/firstlight-watch.service`](contrib/systemd/firstlight-watch.service). If your SSH key or secrets come from an agent, set `SSH_AUTH_SOCK` in the unit; the template has commented examples. For `env:` secrets, use an `EnvironmentFile` with mode `0600`. For `cmd:` secrets, the command must work non-interactively under the service. `op` needs a service account token (`OP_SERVICE_ACCOUNT_TOKEN`); `age` needs a key file readable by your user.
+
+## Wake-on-LAN: `fl wake`
+
+`fl wake lab` does the following:
+1. If `lab` already answers on SSH, skip the packet.
+2. Otherwise send a magic packet to `mac` and poll SSH every 5 s until boot_id is readable (`--timeout`, default 300 s).
+3. Run the same bootstrap as `fl run`, recorded with trigger `wake` in `fl logs`.
+
+`--no-run` stops after the machine is up. Exit 5 if it never came up.
+
+A magic packet is a LAN broadcast, so it does not cross routers or Tailscale:
+- **Controller on the same LAN:** the packet is broadcast to `wake_broadcast`. The default is `255.255.255.255`; set your subnet's broadcast address (e.g. `192.168.1.255`) if the controller has several interfaces.
+- **Controller elsewhere:** set `wake_via: <machine>` to an always-on firstlight machine on the target's LAN. The packet is sent from there over SSH, using `python3`, `wakeonlan` or `etherwake`, whichever the relay has. The MAC and broadcast address are validated and shell-quoted; nothing is interpolated raw.
+
+The target must have WoL enabled in firmware and on the NIC, e.g. `ethtool -s eth0 wol g`, made persistent.
 
 ## Security model
 

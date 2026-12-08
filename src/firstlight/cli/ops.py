@@ -121,6 +121,24 @@ def run(
         if unknown:
             raise UsageError(f"{opt}: {machine} has no job(s) {', '.join(unknown)}")
 
+    raise typer.Exit(
+        bootstrap(config, m, dry_run=dry_run, only=only, force=force, yes=yes, json_out=json_out)
+    )
+
+
+def bootstrap(
+    config: Config,
+    m: Machine,
+    *,
+    dry_run: bool = False,
+    only: list[str] | None = None,
+    force: list[str] | None = None,
+    yes: bool = False,
+    json_out: bool = False,
+    trigger: str = "cli",
+) -> int:
+    """The `fl run` path, shared with `fl wake`. Returns the exit code."""
+    machine = m.name
     interactive = _interactive() and not json_out
 
     async def confirm(job: Job) -> bool:
@@ -157,7 +175,7 @@ def run(
             boot = db.observe(report)
             db.record_run(
                 report,
-                trigger="cli",
+                trigger=trigger,
                 started_at=started,
                 dry_run=dry_run,
                 redact=resolver.redactor,
@@ -170,4 +188,4 @@ def run(
         console.print()
         print_header(report)
         print_boot_note(boot)
-    raise typer.Exit(report.exit_code)
+    return int(report.exit_code)

@@ -44,6 +44,8 @@ class FakeHost:
         self.calls.append((command, stdin))
         if command == PROBE_COMMAND:
             return ExecResult(0, f"{self.boot_id}\n{self.uptime:.2f} 1234.00\n")
+        if command.startswith("mac="):  # wake-on-LAN relay script
+            return ExecResult(0)
         word, *args = shlex.split(command)
         if word == "test":
             return ExecResult(0 if args[0] in self.flags else 1)

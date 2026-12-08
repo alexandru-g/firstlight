@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from firstlight import __version__
-from firstlight.cli import job, machine, ops
+from firstlight.cli import job, machine, ops, wake
 from firstlight.cli.context import STATE, guarded, load_config
 from firstlight.output import console
 from firstlight.paths import CONFIG_ENV
@@ -24,6 +24,7 @@ app = typer.Typer(
 app.add_typer(machine.app, name="machine")
 app.add_typer(job.app, name="job")
 ops.register(app)
+app.command("wake")(wake.wake)
 
 config_app = typer.Typer(help="Inspect the config file.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
