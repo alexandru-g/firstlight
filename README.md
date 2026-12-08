@@ -202,7 +202,51 @@ Every `poll_interval` seconds, for each enabled machine:
    If a notifier fails, the notification is retried on the next poll.
 3. **Coexist with `fl run`.** A per-machine lock stops the daemon and `fl run` from working on the same machine at once. The daemon simply skips that poll.
 
-`fl watch --once` does a single pass and exits: 0 if everything is ready, 3 otherwise. It works from cron, or for testing.
+4. **Publish its view.** After every poll the daemon rewrites `~/.local/state/firstlight/status.json` (in `$FIRSTLIGHT_STATE_DIR` if set). The write is atomic and the file is mode `0600`. Status bars, Stream Deck keys and scripts can read it instead of re-running every check over SSH. The file is deleted when the daemon stops, so if it is missing, fall back to `fl status --json`.
+
+`fl watch --once` does a single pass and exits: 0 if everything is ready, 3 otherwise. It works from cron, or for testing. It does not write `status.json`.
+
+#### `status.json`
+
+```json
+{
+  "version": 1,
+  "updated_at": 1765220000.123,
+  "pid": 104524,
+  "machines": [
+    {
+      "machine": "lab", "state": "partial", "reachable": true, "error": null,
+      "boot_id": "b6cb4a07-…", "uptime_seconds": 9916.2,
+      "new_boot": false, "previous_boot_id": "…", "exit_code": 3,
+      "polled_at": 1765220000.1, "poll_interval": 60,
+      "waiting": ["unlock-secure"],
+      "failing": [],
+      "jobs": [
+        {"name": "unlock-secure", "status": "pending", "satisfied": false, "manual": true,
+         "reason": "manual job: use --yes or a terminal",
+         "waiting": true, "failing": false, "failures": 0, "retry_at": null},
+        {"name": "mount-secure", "status": "skipped", "satisfied": false, "manual": false,
+         "reason": "blocked by unlock-secure",
+         "waiting": false, "failing": false, "failures": 0, "retry_at": null}
+      ]
+    }
+  ]
+}
+```
+
+- **`machines`:** every enabled machine that has been polled, in config order. Each entry has the same fields as `fl status --json`, without command output (use `fl logs` for that).
+- **Timestamps:** Unix seconds. A machine's entry is as old as its `polled_at`. If that is much older than `poll_interval`, the daemon is stuck on that machine. A poll skipped because `fl run` held the machine leaves the previous entry in place.
+- **`waiting`:** manual jobs that are unsatisfied and unblocked. The daemon won't run them; run `fl run <machine>` yourself.
+- **`failing`:** auto jobs that failed on this poll, or are still in backoff after a failure this boot. A job in backoff shows `status: skipped`, but `failing: true` with `failures` and `retry_at`.
+- **Offline machines:** `reachable: false`, `state: "offline"`, `error`, and no jobs.
+- **Job `status` values from the daemon:**
+  - `ok`: the check passes
+  - `ran`: ran, and the re-check passes
+  - `failed`
+  - `pending`: manual, waiting
+  - `skipped`: blocked by a dependency, or in backoff
+
+  `fl status --json` only evaluates checks, so it reports just `ok`, `unsatisfied` and `skipped`.
 
 ### systemd (user service)
 

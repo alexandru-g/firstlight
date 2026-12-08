@@ -302,9 +302,84 @@ async def test_serve_polls_and_stops(setup, config_path: Path):
         await asyncio.sleep(0.02)
         if host.connects >= 2:
             break
+    assert json.loads(watcher.status_path.read_text())["machines"][0]["machine"] == "lab"
     stop.set()
     await asyncio.wait_for(task, 5)
     assert host.connects >= 2
+    assert not watcher.status_path.exists()  # gone with the daemon: readers fall back
+
+
+# --------------------------------------------------------------------------- status.json
+
+
+def snapshot(watcher: Watcher) -> dict:
+    doc = json.loads(watcher.status_path.read_text())
+    assert doc["version"] == 1 and isinstance(doc["updated_at"], float)
+    (machine,) = doc["machines"]
+    return machine
+
+
+async def test_status_file_after_each_poll(setup, tmp_path: Path):
+    watcher, host, sink, clock, _ = setup
+    assert watcher.status_path == tmp_path / "state" / "status.json"
+    assert not watcher.status_path.exists()
+
+    await watcher.cycle(lab(watcher))
+    m = snapshot(watcher)
+    assert (m["machine"], m["state"], m["reachable"]) == ("lab", "partial", True)
+    assert m["polled_at"] == clock.t and m["poll_interval"] == 60
+    assert m["waiting"] == ["unlock"] and m["failing"] == []
+    jobs = {j["name"]: j for j in m["jobs"]}
+    assert jobs["unlock"]["status"] == "pending" and jobs["unlock"]["waiting"]
+    assert jobs["unlock"]["manual"] and not jobs["unlock"]["satisfied"]
+    assert jobs["mount"]["status"] == "skipped" and not jobs["mount"]["waiting"]
+    assert jobs["net"]["status"] == "ran" and jobs["net"]["satisfied"]
+    assert "check" not in jobs["net"] and "run" not in jobs["net"]  # no command output
+    assert watcher.status_path.stat().st_mode & 0o777 == 0o600
+    assert "unlock-secret" not in watcher.status_path.read_text()
+
+    host.flags.add("unlock")
+    clock.t += 60
+    await watcher.cycle(lab(watcher))
+    m = snapshot(watcher)
+    assert m["state"] == "ready" and m["waiting"] == [] and m["failing"] == []
+
+
+async def test_status_file_shows_failing_jobs_through_backoff(setup, config_path: Path):
+    watcher, host, sink, clock, _ = setup
+    config_path.write_text(CONFIG.replace("run: set net", "run: fail"))
+    await watcher.maybe_reload()
+    host.flags.add("unlock")
+
+    await watcher.cycle(lab(watcher))
+    m = snapshot(watcher)
+    net = m["jobs"][-1]
+    assert m["failing"] == ["net"] and net["status"] == "failed"
+    assert net["failures"] == 1 and net["retry_at"] == clock.t + 120
+
+    clock.t += 60  # inside the backoff window: not retried, still failing
+    await watcher.cycle(lab(watcher))
+    m = snapshot(watcher)
+    net = m["jobs"][-1]
+    assert net["status"] == "skipped" and net["failing"] and m["failing"] == ["net"]
+
+    host.flags.add("net")  # fixed by hand: no longer failing
+    await watcher.cycle(lab(watcher))
+    assert snapshot(watcher)["failing"] == []
+
+
+async def test_status_file_offline_and_disabled(setup, config_path: Path):
+    watcher, host, sink, clock, _ = setup
+    host.reachable = False
+    await watcher.cycle(lab(watcher))
+    m = snapshot(watcher)
+    assert (m["state"], m["reachable"], m["jobs"]) == ("offline", False, [])
+    assert m["error"]
+
+    disabled = CONFIG.replace("    user: root\n", "    user: root\n    enabled: false\n")
+    config_path.write_text(disabled)
+    await watcher.maybe_reload()
+    assert watcher.snapshot_document()["machines"] == []
 
 
 # --------------------------------------------------------------------------- notifiers
@@ -401,7 +476,7 @@ def test_packaged_unit_matches_contrib():
     assert "ExecStart=/opt/fl/bin/fl watch" in unit_text("/opt/fl/bin/fl")
 
 
-def test_cli_watch_once(config_path: Path, monkeypatch: pytest.MonkeyPatch, env):
+def test_cli_watch_once(config_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env):
     # no notifiers: this test is about exit codes, not delivery
     no_notifiers = re.sub(r"notifiers:\n(?:  .*\n)+", "", CONFIG)
     assert "ntfy" not in no_notifiers
@@ -413,6 +488,7 @@ def test_cli_watch_once(config_path: Path, monkeypatch: pytest.MonkeyPatch, env)
     host.flags.discard("unlock")
     r = CliRunner().invoke(app, ["watch", "--once"])
     assert r.exit_code == 3
+    assert not (tmp_path / "state" / "status.json").exists()  # owned by the daemon
 
 
 def test_print_unit_keeps_symlinked_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

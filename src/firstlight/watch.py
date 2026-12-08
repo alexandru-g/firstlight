@@ -7,7 +7,11 @@ Every `poll_interval` seconds, for each enabled machine:
    run here; they become `pending`);
 2. record the observation (and the run, if anything ran) in SQLite;
 3. emit notifications: new boot, job failed, manual job pending, ready.
-   Each is sent once per boot (manual reminders every `remind_after`).
+   Each is sent once per boot (manual reminders every `remind_after`);
+4. rewrite `status.json` in the state directory with every machine's latest
+   result (see `snapshot_document`), so other tools (a Stream Deck key, a status
+   bar) can read the daemon's view without re-running checks. The file is
+   removed when the daemon stops, so its presence means "the daemon is running".
 
 Failing auto jobs are retried with exponential backoff per boot, so a broken
 job doesn't hammer the machine every poll. A reboot resets the backoff.
@@ -23,9 +27,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 
+from firstlight import jsonfile
 from firstlight.config import Config, Machine
 from firstlight.engine import Engine, JobStatus, MachineReport, MachineState, Probe, RunOptions
 from firstlight.errors import ConfigError
@@ -39,7 +45,8 @@ from firstlight.notify import (
     NotifierHub,
     build_hub,
 )
-from firstlight.render import fmt_uptime
+from firstlight.paths import state_dir
+from firstlight.render import fmt_uptime, report_dict
 from firstlight.secrets import SecretResolver
 from firstlight.ssh import Connector
 from firstlight.state import BootObservation, StateDB
@@ -49,6 +56,8 @@ log = logging.getLogger("firstlight.watch")
 FRESH_BOOT_SECONDS = 600  # a boot first seen with less uptime than this counts as "just booted"
 CONFIG_CHECK_SECONDS = 5
 PRUNE_EVERY_SECONDS = 3600
+SNAPSHOT_VERSION = 1
+STATUS_FILE = "status.json"
 
 
 @dataclass
@@ -68,6 +77,8 @@ class Watcher:
         *,
         http: httpx.AsyncClient | None = None,
         clock: Callable[[], float] = time.time,
+        status_path: Path | None = None,
+        publish: bool = True,
     ) -> None:
         self.config_path = config_path
         self._load = load
@@ -84,6 +95,9 @@ class Watcher:
         self._mtime = self._config_mtime()
         self.hub: NotifierHub = build_hub(self.config, self.http, self.resolver)
         self._last_prune = 0.0
+        self.status_path = status_path or state_dir() / STATUS_FILE
+        self.publish = publish  # write status.json (off for `fl watch --once`)
+        self.snapshots: dict[str, dict[str, Any]] = {}
 
     # ----------------------------------------------------------------- config
 
@@ -148,12 +162,78 @@ class Watcher:
             )  # fmt: skip
 
         self._log_transition(machine, report)
+        if report.probe is not None and boot is not None:
+            self._update_backoff(machine, report, now)
+        self._publish_snapshot(machine, report, boot, now)
         if report.probe is None or boot is None:
             return report
-        self._update_backoff(machine, report, now)
         await self._notify(machine, report, boot, now)
         await self.hub.publish_state(report)
         return report
+
+    # ----------------------------------------------------------------- status.json
+
+    def machine_snapshot(
+        self, machine: Machine, report: MachineReport, boot: BootObservation | None, now: float
+    ) -> dict[str, Any]:
+        """`fl status --json`'s shape for one machine, plus the daemon's own knowledge.
+
+        Command output (check/run/recheck) is left out: it can be large, and the
+        file is meant to be polled. Use `fl logs` for it.
+        """
+        data = report_dict(report, boot)
+        boot_id = report.probe.boot_id if report.probe else None
+        waiting: list[str] = []
+        failing: list[str] = []
+        for job in data["jobs"]:
+            for key in ("check", "run", "recheck"):
+                job.pop(key, None)
+            b = self.backoff.get((machine.name, job["name"]))
+            backing_off = b is not None and boot_id is not None and b.boot_id == boot_id
+            job["waiting"] = job["status"] == JobStatus.PENDING.value
+            job["failing"] = job["status"] == JobStatus.FAILED.value or backing_off
+            job["failures"] = b.failures if backing_off and b else 0
+            job["retry_at"] = round(b.next_attempt, 3) if backing_off and b else None
+            if job["waiting"]:
+                waiting.append(job["name"])
+            if job["failing"]:
+                failing.append(job["name"])
+        data["polled_at"] = round(now, 3)
+        data["poll_interval"] = machine.poll_interval or self.config.settings.poll_interval
+        data["waiting"] = waiting
+        data["failing"] = failing
+        return data
+
+    def snapshot_document(self) -> dict[str, Any]:
+        """The whole status.json: enabled machines in config order, last poll of each."""
+        machines = [
+            self.snapshots[m.name]
+            for m in self.config.machines.values()
+            if m.enabled and m.name in self.snapshots
+        ]
+        return {
+            "version": SNAPSHOT_VERSION,
+            "updated_at": round(self.clock(), 3),
+            "pid": os.getpid(),
+            "machines": machines,
+        }
+
+    def _publish_snapshot(
+        self, machine: Machine, report: MachineReport, boot: BootObservation | None, now: float
+    ) -> None:
+        self.snapshots[machine.name] = self.machine_snapshot(machine, report, boot, now)
+        if not self.publish:
+            return
+        try:
+            jsonfile.write_atomic(self.status_path, self.snapshot_document())
+        except OSError as e:
+            log.warning("cannot write %s: %s", self.status_path, e)
+
+    def remove_snapshot(self) -> None:
+        if not self.publish:
+            return
+        with contextlib.suppress(OSError):
+            self.status_path.unlink(missing_ok=True)
 
     def _log_transition(self, machine: Machine, report: MachineReport) -> None:
         was = self.online.get(machine.name)
@@ -313,6 +393,7 @@ class Watcher:
             for t in tasks.values():
                 t.cancel()
             await asyncio.gather(*tasks.values(), return_exceptions=True)
+            self.remove_snapshot()
             await self.aclose()
 
     async def aclose(self) -> None:

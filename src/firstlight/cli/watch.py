@@ -54,7 +54,8 @@ def watch(
     assert db is not None  # noqa: S101 - required=True raises instead
 
     async def main() -> int:
-        watcher = Watcher(STATE.store.path, load_config, STATE.connector(), db)
+        # --once must not touch status.json: a running daemon owns it.
+        watcher = Watcher(STATE.store.path, load_config, STATE.connector(), db, publish=not once)
         if once:
             try:
                 reports = await watcher.run_once()
