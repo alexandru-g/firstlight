@@ -160,7 +160,8 @@ def bootstrap(
 
     if not json_out:
         verb = "dry run for" if dry_run else "bootstrapping"
-        console.print(f"[dim]{verb}[/] [bold]{escape(m.name)}[/] [dim]({escape(m.host)})[/]")
+        where = "local" if m.local else m.host
+        console.print(f"[dim]{verb}[/] [bold]{escape(m.name)}[/] [dim]({escape(where)})[/]")
 
     started = time.time()
     if dry_run:

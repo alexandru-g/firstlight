@@ -16,9 +16,10 @@ from ruamel.yaml.comments import CommentedMap
 
 from firstlight.config import Config, ConfigStore
 from firstlight.errors import ConfigError, FirstlightError
+from firstlight.local import DefaultConnector
 from firstlight.output import err, error, warn
 from firstlight.paths import default_config_path
-from firstlight.ssh import AsyncSSHConnector, Connector
+from firstlight.ssh import Connector
 from firstlight.state import StateDB
 
 
@@ -26,7 +27,7 @@ from firstlight.state import StateDB
 class CliState:
     config_path: Path | None = None
     # Overridable in tests; defaults to real SSH.
-    connector_factory: Callable[[], Connector] = AsyncSSHConnector
+    connector_factory: Callable[[], Connector] = DefaultConnector
 
     @property
     def store(self) -> ConfigStore:

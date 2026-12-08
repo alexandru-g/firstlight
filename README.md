@@ -42,7 +42,8 @@ SSH uses your normal OpenSSH setup: `~/.ssh/config`, the agent, and **strict** `
 
 | Command | What it does |
 |---|---|
-| `fl machine add <name> --host H --user U [--port --identity --mac --wake-via --wake-broadcast --disabled]` | Add a machine |
+| `fl machine add <name> --host H --user U [--port --identity --mac --wake-via --wake-broadcast --disabled]` | Add a remote machine (SSH) |
+| `fl machine add <name> --local` | Add this host: its jobs run directly, without SSH |
 | `fl machine rm <name>` / `ls` / `enable` / `disable` | Manage machines (`ls --json`) |
 | `fl job add <machine> <name> --check C --run R [--after a,b] [--mode auto\|manual] [--secret REF] [--timeout S] [--description D]` | Add a job |
 | `fl job rm <machine> <name>` / `fl job ls <machine>` | Manage jobs (`ls` shows run order; `--json`) |
@@ -147,6 +148,24 @@ Validation catches:
 Job and machine names use letters, digits, `.`, `_` and `-`.
 
 Commands run as `sh -c '<your command>'` on the target, whatever the user's login shell is. Your command is only ever a single quoted argument. Remote commands get a `timeout(1)` wrapper when the target has one, plus a client-side timeout.
+
+### The controller's own jobs (`local: true`)
+
+The controller can have jobs too: `fl machine add pc --local`. A local machine has no `host`, `user`, `port`, `identity` or `mac`. Its jobs run as the user running `fl`, via `sh -c`, with the same timeouts, secret-on-stdin delivery, redaction, boot detection and history as remote ones.
+
+```yaml
+machines:
+  pc:
+    local: true
+    jobs:
+      - name: media-stack
+        check: docker compose -f ~/stacks/media/compose.yaml ps --status running -q | grep -q .
+        run: docker compose -f ~/stacks/media/compose.yaml up -d
+```
+
+- **Environment:** local jobs get a clean environment, not the daemon's: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`/`LC_*`, `TZ`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, `DOCKER_CONFIG` and `SSH_AUTH_SOCK`. Tokens the daemon holds for `env:` secrets or notifiers are never visible to jobs.
+- **Root:** jobs don't get root automatically. For a job that needs it, either add a narrowly scoped `NOPASSWD` sudoers rule for that exact command and use `sudo -n …` in the job, or add a second, SSH-based machine for `root@localhost`.
+- **At boot:** under the systemd user service with lingering, the daemon starts at boot without a login. It sees the new boot_id and runs the controller's auto jobs like any other machine's.
 
 ### Secret references
 

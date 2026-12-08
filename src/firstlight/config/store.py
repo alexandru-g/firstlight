@@ -121,6 +121,8 @@ def add_machine(doc: CommentedMap, name: str, fields: dict[str, Any]) -> None:
     if name in machines:
         raise UsageError(f"machine {name!r} already exists")
     m = CommentedMap()
+    if fields.get("local"):
+        m["local"] = True
     for key in ("host", "user", "port", "identity", "mac", "wake_via", "wake_broadcast"):
         if fields.get(key) is not None:
             m[key] = fields[key]

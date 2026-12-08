@@ -66,8 +66,9 @@ class Job:
 @dataclass(frozen=True)
 class Machine:
     name: str
-    host: str
-    user: str
+    host: str  # "localhost" for local machines
+    user: str  # "" for local machines: jobs run as the user running fl
+    local: bool = False  # run jobs on this host directly, without SSH
     port: int | None = None
     identity: str | None = None
     mac: str | None = None
@@ -322,8 +323,17 @@ def _parse_machine(name: str, raw: Any, p: _Problems) -> Machine | None:
         return None
     _keys(raw, _MACHINE_KEYS, path, p)
     before = len(p)
-    host = _str(raw, "host", path, p, required=True)
-    user = _str(raw, "user", path, p, required=True)
+    local = raw.get("local", False)
+    if not isinstance(local, bool):
+        p.add(f"{path}.local", "must be true or false")
+        local = False
+    if local:
+        # Local jobs run as the user running fl; SSH-only settings make no sense here.
+        for key in ("host", "user", "port", "identity", "mac"):
+            if raw.get(key) is not None:
+                p.add(f"{path}.{key}", "not used by a local machine (local: true); remove it")
+    host = "localhost" if local else _str(raw, "host", path, p, required=True)
+    user = "" if local else _str(raw, "user", path, p, required=True)
     port = raw.get("port")
     if port is not None and not (
         isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536
@@ -388,6 +398,7 @@ def _parse_machine(name: str, raw: Any, p: _Problems) -> Machine | None:
         name=name,
         host=host,
         user=user,
+        local=local,
         port=int(port) if port is not None else None,
         identity=identity,
         mac=mac,
