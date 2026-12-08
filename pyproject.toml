@@ -1,0 +1,52 @@
+[project]
+name = "firstlight"
+version = "0.1.0"
+description = "Track and run post-boot tasks on homelab machines over SSH"
+readme = "README.md"
+authors = [
+    { name = "Alex Gherghina", email = "alexandru.gherghina.p@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "asyncssh>=2.24.2",
+    "httpx>=0.29.0",
+    "rich>=15.0.0",
+    "ruamel-yaml>=0.19.1",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+fl = "firstlight.cli.app:main"
+
+[build-system]
+requires = ["uv_build>=0.9.25,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S", "ASYNC"]
+ignore = [
+    "S603", # subprocess without shell: we pass argv lists on purpose
+    "S607", # partial executable paths are fine for user-configured commands
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: needs docker and FL_INTEGRATION=1 (real sshd in a container)",
+]
