@@ -11,6 +11,7 @@ from firstlight.config import Job
 from firstlight.engine import JobOutcome, JobStatus, MachineReport, MachineState
 from firstlight.output import console
 from firstlight.ssh import ExecResult
+from firstlight.state import BootObservation
 
 TAIL_CHARS = 2000
 
@@ -60,7 +61,7 @@ def _exec_dict(res: ExecResult | None) -> dict[str, Any] | None:
     }
 
 
-def report_dict(report: MachineReport) -> dict[str, Any]:
+def report_dict(report: MachineReport, boot: BootObservation | None = None) -> dict[str, Any]:
     return {
         "machine": report.machine,
         "state": report.state.value,
@@ -68,6 +69,8 @@ def report_dict(report: MachineReport) -> dict[str, Any]:
         "error": report.error,
         "boot_id": report.probe.boot_id if report.probe else None,
         "uptime_seconds": report.probe.uptime if report.probe else None,
+        "new_boot": boot.new_boot if boot else None,
+        "previous_boot_id": boot.previous_boot_id if boot else None,
         "exit_code": int(report.exit_code),
         "jobs": [
             {
@@ -126,6 +129,16 @@ def print_failure_output(outcome: JobOutcome, lines: int = 8) -> None:
             console.print(f"     [dim]{name} output:[/]")
             for line in text:
                 console.print(f"     [dim]│[/] {escape(line)}", soft_wrap=True)
+
+
+def print_boot_note(boot: BootObservation | None) -> None:
+    if boot is None or not boot.new_boot:
+        return
+    if boot.first_seen:
+        console.print("  [dim]first time seen; boot recorded[/]")
+    else:
+        prev = escape((boot.previous_boot_id or "")[:8])
+        console.print(f"  [cyan]new boot[/] [dim]since last seen (previous {prev})[/]")
 
 
 def print_report(report: MachineReport) -> None:

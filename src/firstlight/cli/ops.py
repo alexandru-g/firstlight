@@ -4,18 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from typing import Annotated
 
 import typer
 from rich.markup import escape
 
-from firstlight.cli.context import STATE, guarded, load_config
+from firstlight.cli.context import STATE, guarded, load_config, open_state
+from firstlight.cli.logs import logs
 from firstlight.config import Config, Job, Machine
 from firstlight.engine import Engine, MachineReport, RunOptions, worst_exit_code
 from firstlight.errors import UsageError
 from firstlight.lock import machine_lock
 from firstlight.output import console, print_json
-from firstlight.render import LiveObserver, print_header, print_report, report_dict
+from firstlight.render import (
+    LiveObserver,
+    print_boot_note,
+    print_header,
+    print_report,
+    report_dict,
+)
 from firstlight.secrets import SecretResolver
 
 JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output.")]
@@ -35,6 +43,7 @@ def _interactive() -> bool:
 def register(app: typer.Typer) -> None:
     app.command("status")(status)
     app.command("run")(run)
+    app.command("logs")(logs)
 
 
 @guarded
@@ -65,13 +74,18 @@ def status(
         return list(await asyncio.gather(*(engine.status(m) for m in machines)))
 
     reports = asyncio.run(evaluate_all())
+    boots = {}
+    if db := open_state():
+        with db:
+            boots = {r.machine: db.observe(r) for r in reports}
     if json_out:
-        print_json([report_dict(r) for r in reports])
+        print_json([report_dict(r, boots.get(r.machine)) for r in reports])
     else:
         for i, r in enumerate(reports):
             if i:
                 console.print()
             print_report(r)
+            print_boot_note(boots.get(r.machine))
     raise typer.Exit(worst_exit_code(r.exit_code for r in reports))
 
 
@@ -128,15 +142,30 @@ def run(
         verb = "dry run for" if dry_run else "bootstrapping"
         console.print(f"[dim]{verb}[/] [bold]{escape(m.name)}[/] [dim]({escape(m.host)})[/]")
 
+    started = time.time()
     if dry_run:
         report = asyncio.run(engine.run(m, opts))
     else:
         with machine_lock(m.name, wait=5):
             report = asyncio.run(engine.run(m, opts))
 
+    boot = None
+    if db := open_state():
+        with db:
+            boot = db.observe(report)
+            db.record_run(
+                report,
+                trigger="cli",
+                started_at=started,
+                dry_run=dry_run,
+                redact=resolver.redactor,
+            )
+            db.prune(config.settings.history_days)
+
     if json_out:
-        print_json(report_dict(report))
+        print_json(report_dict(report, boot))
     else:
         console.print()
         print_header(report)
+        print_boot_note(boot)
     raise typer.Exit(report.exit_code)

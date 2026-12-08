@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -15,9 +16,10 @@ from ruamel.yaml.comments import CommentedMap
 
 from firstlight.config import Config, ConfigStore
 from firstlight.errors import ConfigError, FirstlightError
-from firstlight.output import err, error
+from firstlight.output import err, error, warn
 from firstlight.paths import default_config_path
 from firstlight.ssh import AsyncSSHConnector, Connector
+from firstlight.state import StateDB
 
 
 @dataclass
@@ -35,6 +37,17 @@ class CliState:
 
 
 STATE = CliState()
+
+
+def open_state(required: bool = False) -> StateDB | None:
+    """Open the state DB. History is best-effort for status/run: warn and carry on."""
+    try:
+        return StateDB()
+    except (sqlite3.Error, OSError, RuntimeError) as e:
+        if required:
+            raise FirstlightError(f"cannot open state database: {e}") from None
+        warn(f"state database unavailable, not recording history: {e}")
+        return None
 
 
 def load_config() -> Config:
