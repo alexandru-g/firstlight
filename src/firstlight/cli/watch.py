@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 import sys
 from importlib import resources
@@ -43,7 +44,8 @@ def watch(
     when the file changes. Manual jobs are never run; you get a notification instead.
     """
     if print_unit:
-        exe = Path(sys.argv[0]).resolve() if Path(sys.argv[0]).name == "fl" else None
+        # Keep symlinks (~/.local/bin/fl -> uv's tool dir): the link is the stable path.
+        exe = Path(os.path.abspath(sys.argv[0])) if Path(sys.argv[0]).name == "fl" else None
         console.print(unit_text(str(exe) if exe else None), end="", markup=False, highlight=False)
         return
     setup_logging(log_level)

@@ -413,3 +413,13 @@ def test_cli_watch_once(config_path: Path, monkeypatch: pytest.MonkeyPatch, env)
     host.flags.discard("unlock")
     r = CliRunner().invoke(app, ["watch", "--once"])
     assert r.exit_code == 3
+
+
+def test_print_unit_keeps_symlinked_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    link = Path.home() / ".local/bin/fl"
+    monkeypatch.setattr("sys.argv", [str(link), "watch", "--print-unit"])
+    r = CliRunner().invoke(app, ["watch", "--print-unit"])
+    assert "ExecStart=%h/.local/bin/fl watch" in r.stdout
+    monkeypatch.setattr("sys.argv", ["/opt/venv/bin/fl"])
+    r = CliRunner().invoke(app, ["watch", "--print-unit"])
+    assert "ExecStart=/opt/venv/bin/fl watch" in r.stdout
