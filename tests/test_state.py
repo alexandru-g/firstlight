@@ -162,7 +162,7 @@ async def test_secrets_never_reach_the_database(db: StateDB, tmp_path: Path):
     db.record_run(report, trigger="cli", started_at=1, redact=resolver.redactor)
     db.observe(report)
     db.conn.execute("PRAGMA wal_checkpoint(FULL)")
-    files = sorted(tmp_path.glob("state.db*"))  # noqa: ASYNC240 - test helper
+    files = sorted(tmp_path.glob("state.db*"))
     blob = b"".join(f.read_bytes() for f in files)
     assert secret.encode() not in blob
     assert db.runs("lab")[0].jobs[0]["stdout_tail"].startswith("got: ***")

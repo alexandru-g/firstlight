@@ -126,6 +126,8 @@ class RunOptions:
     force: frozenset[str] = frozenset()
     include_manual: bool = False  # --yes
     confirm: ConfirmFn | None = None  # ask about manual jobs (interactive runs)
+    # Jobs not to run in this pass, decided once the boot is known (daemon backoff).
+    exclude: Callable[[Probe], Iterable[str]] | None = None
 
 
 # --------------------------------------------------------------------------- probing
@@ -249,11 +251,13 @@ class Engine:
         only = opts.only
         if opts.force:
             only = (only or frozenset()) | opts.force
+        assert report.probe is not None  # noqa: S101 - set by _connect
+        excluded = frozenset(opts.exclude(report.probe)) if opts.exclude else frozenset()
         satisfied: dict[str, bool] = {}
         try:
             for name in order:
                 job = machine.job(name)
-                outcome = await self._run_one(ex, job, opts, only, satisfied)
+                outcome = await self._run_one(ex, job, opts, only, excluded, satisfied)
                 satisfied[name] = outcome.status.satisfied or outcome.status is JobStatus.WOULD_RUN
                 self._finish(report, outcome)
         except SSHError as e:
@@ -268,6 +272,7 @@ class Engine:
         job: Job,
         opts: RunOptions,
         only: frozenset[str] | None,
+        excluded: frozenset[str],
         satisfied: dict[str, bool],
     ) -> JobOutcome:
         out = JobOutcome(job.name, JobStatus.SKIPPED, manual=job.manual)
@@ -282,6 +287,9 @@ class Engine:
             return out
         if only is not None and job.name not in only:
             out.reason = "not selected"
+            return out
+        if job.name in excluded:
+            out.reason = "backing off after a failure"
             return out
         why = "forced" if out.check.ok else f"check: {out.check.describe()}"
         if opts.dry_run:

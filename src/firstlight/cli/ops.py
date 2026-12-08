@@ -12,6 +12,7 @@ from rich.markup import escape
 
 from firstlight.cli.context import STATE, guarded, load_config, open_state
 from firstlight.cli.logs import logs
+from firstlight.cli.watch import watch
 from firstlight.config import Config, Job, Machine
 from firstlight.engine import Engine, MachineReport, RunOptions, worst_exit_code
 from firstlight.errors import UsageError
@@ -44,6 +45,7 @@ def register(app: typer.Typer) -> None:
     app.command("status")(status)
     app.command("run")(run)
     app.command("logs")(logs)
+    app.command("watch")(watch)
 
 
 @guarded

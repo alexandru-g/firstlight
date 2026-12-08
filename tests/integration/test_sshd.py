@@ -7,6 +7,7 @@ Needs a working `docker` (or set FL_DOCKER=podman).
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -215,3 +216,52 @@ async def test_closed_port_is_unreachable(sshd: Sshd):
     m = parse_config(raw).machine("x")
     with pytest.raises(Unreachable):
         await sshd.connector().connect(m, Settings(connect_timeout=3))
+
+
+async def test_watch_cycle_over_real_ssh(sshd: Sshd, tmp_path: Path):
+    import httpx
+
+    from firstlight.config import ConfigStore
+    from firstlight.state import StateDB
+    from firstlight.watch import Watcher
+
+    sshd.exec("rm", "-f", "/tmp/watch-auto")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"""\
+notifiers:
+  - type: webhook
+    url: https://hooks.example/fl
+machines:
+  box:
+    host: 127.0.0.1
+    port: {sshd.port}
+    user: root
+    identity: {sshd.key_path}
+    jobs:
+      - name: auto
+        check: test -e /tmp/watch-auto
+        run: touch /tmp/watch-auto
+"""
+    )
+    sent = []
+
+    def hook(request: httpx.Request) -> httpx.Response:
+        sent.append(request.read())
+        return httpx.Response(204)
+
+    with StateDB(tmp_path / "state.db") as db:
+        watcher = Watcher(
+            cfg,
+            ConfigStore(cfg).load,
+            sshd.connector(),
+            db,
+            http=httpx.AsyncClient(transport=httpx.MockTransport(hook)),
+        )
+        report = await watcher.cycle(watcher.config.machine("box"))
+        await watcher.aclose()
+        assert report.state is MachineState.READY
+        assert [j.status for j in report.jobs] == [JobStatus.RAN]
+        assert db.runs("box")[0].trigger == "watch"
+    events = [json.loads(b)["event"] for b in sent]
+    assert events == ["new_boot", "ready"]

@@ -1,0 +1,20 @@
+[Unit]
+Description=firstlight: run post-boot tasks on homelab machines
+Documentation=https://github.com/alexandru-g/firstlight
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/fl watch
+Restart=on-failure
+RestartSec=15
+# Uncomment if your SSH keys live in an agent (path depends on your agent):
+# Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket
+# Secrets for env: references, one VAR=value per line, mode 0600:
+# EnvironmentFile=%h/.config/firstlight/env
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
