@@ -17,15 +17,21 @@ from firstlight.config import Config, ConfigStore
 from firstlight.errors import ConfigError, FirstlightError
 from firstlight.output import err, error
 from firstlight.paths import default_config_path
+from firstlight.ssh import AsyncSSHConnector, Connector
 
 
 @dataclass
 class CliState:
     config_path: Path | None = None
+    # Overridable in tests; defaults to real SSH.
+    connector_factory: Callable[[], Connector] = AsyncSSHConnector
 
     @property
     def store(self) -> ConfigStore:
         return ConfigStore(self.config_path or default_config_path())
+
+    def connector(self) -> Connector:
+        return self.connector_factory()
 
 
 STATE = CliState()
