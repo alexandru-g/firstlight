@@ -19,7 +19,7 @@ app = typer.Typer(help="Manage machines.", no_args_is_help=True)
 @app.command("add")
 @guarded
 def add(
-    name: Annotated[str, typer.Argument(help="Machine name, e.g. 'lab'.")],
+    name: Annotated[str, typer.Argument(help="Machine name, e.g. 'server'.")],
     host: Annotated[str | None, typer.Option(help="SSH hostname (e.g. a Tailscale name).")] = None,
     user: Annotated[str | None, typer.Option(help="SSH user.")] = None,
     local: Annotated[

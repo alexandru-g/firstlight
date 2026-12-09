@@ -1,6 +1,6 @@
 # firstlight
 
-`fl` tracks and runs post-boot tasks on homelab machines over SSH. When `lab` reboots, firstlight notices: the machine's `boot_id` changes. It then runs that machine's jobs in dependency order, for example unlock the encrypted ZFS dataset, mount it, then start containers. It tells you when something needs a human.
+`fl` tracks and runs post-boot tasks on homelab machines over SSH. When `server` reboots, firstlight notices: the machine's `boot_id` changes. It then runs that machine's jobs in dependency order, for example unlock the encrypted ZFS dataset, mount it, then start containers. It tells you when something needs a human.
 
 - **No agent on the targets.** Plain SSH from one controller box. Tailscale hostnames work fine.
 - **Checks are the source of truth.** Every job has a `check` command; exit 0 means already done. A machine is *bootstrapped* when every check passes, right now. Stored history is never used to decide that.
@@ -18,25 +18,25 @@ Requires Python 3.12+ on the controller. Targets need `sh`, and ideally `timeout
 ## Quick start
 
 ```bash
-fl machine add lab --host lab.tailnet-name.ts.net --user root --mac aa:bb:cc:dd:ee:ff
-fl job add lab unlock-secure --mode manual \
+fl machine add server --host server.tailnet-name.ts.net --user root --mac aa:bb:cc:dd:ee:ff
+fl job add server unlock-secure --mode manual \
   --check '[ "$(zfs get -H -o value keystatus tank/secure)" = available ]' \
   --run 'zfs load-key tank/secure' \
   --secret 'cmd:op read op://homelab/tank-secure/password'
-fl job add lab mount-secure --after unlock-secure \
+fl job add server mount-secure --after unlock-secure \
   --check '[ "$(zfs get -H -o value mounted tank/secure)" = yes ]' \
   --run 'zfs mount tank/secure'
-fl job add lab containers --after mount-secure \
+fl job add server containers --after mount-secure \
   --check 'docker compose -f /tank/secure/stack/compose.yaml ps --status running -q | grep -q .' \
   --run 'docker compose -f /tank/secure/stack/compose.yaml up -d'
 
 fl status            # what's satisfied right now (read-only)
-fl run lab --dry-run # what would run
-fl run lab           # run what's missing; asks before manual jobs
-fl logs lab          # history
+fl run server --dry-run # what would run
+fl run server           # run what's missing; asks before manual jobs
+fl logs server          # history
 ```
 
-SSH uses your normal OpenSSH setup: `~/.ssh/config`, the agent, and **strict** `~/.ssh/known_hosts`. A host that has never been verified is refused. Run `ssh root@lab.tailnet-name.ts.net` once to check and record its key.
+SSH uses your normal OpenSSH setup: `~/.ssh/config`, the agent, and **strict** `~/.ssh/known_hosts`. A host that has never been verified is refused. Run `ssh root@server.tailnet-name.ts.net` once to check and record its key.
 
 ## Commands
 
@@ -112,13 +112,13 @@ notifiers:
     events: [job_failed, manual_pending]
 
 machines:
-  lab:
-    host: lab.tailnet-name.ts.net
+  server:
+    host: server.tailnet-name.ts.net
     user: root
     port: 22                          # optional (else ~/.ssh/config / 22)
     identity: ~/.ssh/id_ed25519       # optional (else agent / ~/.ssh/config)
     mac: "aa:bb:cc:dd:ee:ff"          # optional, for Wake-on-LAN
-    wake_via: nas                     # optional: send WoL from this machine over SSH
+    wake_via: router                  # optional: send WoL from this machine over SSH
     wake_broadcast: 192.168.1.255     # optional, default 255.255.255.255
     enabled: true                     # disabled machines are ignored by status/watch
     poll_interval: 30                 # optional override
@@ -151,11 +151,11 @@ Commands run as `sh -c '<your command>'` on the target, whatever the user's logi
 
 ### The controller's own jobs (`local: true`)
 
-The controller can have jobs too: `fl machine add pc --local`. A local machine has no `host`, `user`, `port`, `identity` or `mac`. Its jobs run as the user running `fl`, via `sh -c`, with the same timeouts, secret-on-stdin delivery, redaction, boot detection and history as remote ones.
+The controller can have jobs too: `fl machine add controller --local`. A local machine has no `host`, `user`, `port`, `identity` or `mac`. Its jobs run as the user running `fl`, via `sh -c`, with the same timeouts, secret-on-stdin delivery, redaction, boot detection and history as remote ones.
 
 ```yaml
 machines:
-  pc:
+  controller:
     local: true
     jobs:
       - name: media-stack
@@ -212,11 +212,11 @@ Every `poll_interval` seconds, for each enabled machine:
 {
   "version": 1,
   "updated_at": 1765220000.123,
-  "pid": 104524,
+  "pid": 12345,
   "machines": [
     {
-      "machine": "lab", "state": "partial", "reachable": true, "error": null,
-      "boot_id": "b6cb4a07-…", "uptime_seconds": 9916.2,
+      "machine": "server", "state": "partial", "reachable": true, "error": null,
+      "boot_id": "0f3c9a2e-…", "uptime_seconds": 9916.2,
       "new_boot": false, "previous_boot_id": "…", "exit_code": 3,
       "polled_at": 1765220000.1, "poll_interval": 60,
       "waiting": ["unlock-secure"],
@@ -264,8 +264,8 @@ The unit is also in [`contrib/systemd/firstlight-watch.service`](contrib/systemd
 
 ## Wake-on-LAN: `fl wake`
 
-`fl wake lab` does the following:
-1. If `lab` already answers on SSH, skip the packet.
+`fl wake server` does the following:
+1. If `server` already answers on SSH, skip the packet.
 2. Otherwise send a magic packet to `mac` and poll SSH every 5 s until boot_id is readable (`--timeout`, default 300 s).
 3. Run the same bootstrap as `fl run`, recorded with trigger `wake` in `fl logs`.
 
@@ -302,7 +302,7 @@ mkdir -p ~/.claude/skills/firstlight-jobs
 cp contrib/claude-skill/firstlight-jobs/SKILL.md ~/.claude/skills/firstlight-jobs/
 ```
 
-It names this setup's controller (`pc`), user and paths. Adjust those for yours.
+The copy in `contrib/` uses generic names (`server`, the controller). If your agents should know your machines, users or secret locations, add them to your installed copy.
 
 ## Development
 

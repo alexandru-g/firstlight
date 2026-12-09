@@ -1,12 +1,12 @@
 ---
 name: firstlight-jobs
-description: Add, change, test or remove post-boot jobs in firstlight (`fl`), the tool that brings the user's homelab machines (pc, lab, nas, ...) back to a working state after a reboot. Use it whenever something has to happen after a machine boots, or should be re-established if it stops being true: unlock or mount a ZFS/LUKS dataset, start docker compose stacks or containers, start a systemd service, mount a share, load a module, start a VM, run a one-shot setup script. Also use it when the user says "make sure X is running after reboot", "add this to firstlight", "fl job", or asks to register a machine with firstlight, even if they don't name the tool. Prefer it over writing ad-hoc systemd units, cron @reboot entries or rc.local hacks on the user's machines.
+description: Add, change, test or remove post-boot jobs in firstlight (`fl`), the tool that brings the user's homelab machines back to a working state after a reboot. Use it whenever something has to happen after a machine boots, or should be re-established if it stops being true: unlock or mount a ZFS/LUKS dataset, start docker compose stacks or containers, start a systemd service, mount a share, load a module, start a VM, run a one-shot setup script. Also use it when the user says "make sure X is running after reboot", "add this to firstlight", "fl job", or asks to register a machine with firstlight, even if they don't name the tool. Prefer it over writing ad-hoc systemd units, cron @reboot entries or rc.local hacks on the user's machines.
 ---
 
 # Adding post-boot jobs with firstlight (`fl`)
 
-firstlight runs on the controller, `pc` (this workstation). For every machine it knows,
-it keeps a list of **jobs**. Each job is a pair of shell commands:
+firstlight runs on one machine, the **controller** (usually the one you're on). For
+every machine it knows, it keeps a list of **jobs**. Each job is a pair of shell commands:
 
 - `check`: exit 0 means "already satisfied". It is the only source of truth: firstlight
   stores no "done" flag, it just asks the check again.
@@ -22,7 +22,7 @@ reboots, and runs the failing **auto** jobs by itself, with backoff and notifica
 
 The config is `~/.config/firstlight/config.yaml`. The daemon reloads it within a poll
 interval (60 s by default) whenever it changes. The full reference is
-`/home/alex/devel/firstlight/README.md`; read its Configuration section if you need a
+the project README (https://github.com/alexandru-g/firstlight); read its Configuration section if you need a
 field not covered here.
 
 ## The workflow
@@ -48,7 +48,7 @@ Run the `run` command only when it's safe to do so now (the user asked for it to
 or it's harmless and idempotent).
 
 - Remote machine: `ssh <user>@<host> '<command>'` (same user firstlight uses).
-- Local machine (`pc`): run it in a clean shell, because that's what the job gets:
+- Local machine (`local: true`, the controller itself): run it in a clean shell, because that's what the job gets:
   `env -i PATH="$PATH" HOME="$HOME" USER="$USER" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" sh -c '<command>'`
 
 When you can't safely test it (no access, or it would do something the user hasn't
@@ -196,7 +196,7 @@ from all captured output.
 | Reference | Meaning | Allowed in auto jobs |
 |---|---|---|
 | `prompt` or `prompt:<label>` | Ask the user on the terminal, no echo | No (manual only) |
-| `cmd:<command>` | Run a command on the controller (as the user `alex`), use its stdout, e.g. `cmd:op read op://homelab/tank/password`, `cmd:age -d -i /home/alex/.age/key.txt /home/alex/.config/firstlight/tank.age` | Yes |
+| `cmd:<command>` | Run a command on the controller (as the user running `fl`), use its stdout, e.g. `cmd:op read op://homelab/tank/password`, `cmd:age -d -i /home/me/.age/key.txt /home/me/.config/firstlight/tank.age` | Yes |
 | `env:<VAR>` | Environment variable of the `fl` process | Yes |
 
 For an **auto** job, the secret is resolved by the daemon, not by your shell:
@@ -206,7 +206,7 @@ For an **auto** job, the secret is resolved by the daemon, not by your shell:
   your terminal.
 - `cmd:` runs with no TTY and the service's environment, so password managers that need an
   interactive session (`op`, `bw`) usually fail there. An `age` file decrypted with a key
-  only `alex` can read is the common unattended choice.
+  only the controller's user can read is the common unattended choice.
 
 Don't set any of this up silently: unattended unlock is a security decision. If the job
 needs a secret and the user hasn't said how it should be provided, make it
@@ -221,18 +221,17 @@ newline as part of the key and never match a typed passphrase), or in plain sh:
 pipes and redirects don't work. Use absolute paths, or wrap it explicitly:
 `cmd:sh -c 'age -d -i ~/.age/key.txt ~/.config/firstlight/tank.age'`. Check that the
 command works before referencing it (without printing the secret), e.g.
-`age -d -i /home/alex/.age/key.txt /home/alex/.config/firstlight/tank.age | wc -c`.
+`age -d -i /home/me/.age/key.txt /home/me/.config/firstlight/tank.age | wc -c`.
 
 ## Local vs remote machines
 
-- **Local (`pc`, `local: true`)**: jobs run directly as `alex`, with no SSH, in a clean
-  environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`/`LC_*`, `TZ`,
+- **Local (`local: true`)**: jobs run directly as the user running `fl`, with no SSH,
+  in a clean environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`/`LC_*`, `TZ`,
   `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, `DOCKER_CONFIG`,
   `SSH_AUTH_SOCK`. Anything else (tokens, `PYTHONPATH`, ...) isn't there. Use absolute
   paths for things not on the default PATH. The cwd is `$HOME`.
-- **Root on `pc`**: `alex` has no passwordless sudo, and jobs never get root
-  automatically. A local job that needs root needs one of these, and the user must set it
-  up (it touches sudoers or root's SSH): a NOPASSWD sudoers rule for exactly that command,
+- **Root on the controller**: jobs never get root automatically. A local job that needs
+  root needs one of these, and the user must set it up (it touches sudoers or root's SSH): a NOPASSWD sudoers rule for exactly that command,
   used as `sudo -n <command>` in the job, or a separate SSH machine for `root@localhost`.
   Don't write `sudo` without `-n`: it would hang until the timeout.
 - **Remote**: jobs run over SSH as the machine's `user`, in a non-interactive shell (no
@@ -241,9 +240,9 @@ command works before referencing it (without printing the secret), e.g.
 ## Adding a machine
 
 ```bash
-fl machine add lab --host lab.tailnet-name.ts.net --user root [--mac 'aa:bb:cc:dd:ee:ff']
-fl machine add pc --local     # only for this host; it already exists
-fl status lab                 # 5 = offline / can't connect
+fl machine add server --host server.tailnet-name.ts.net --user root [--mac 'aa:bb:cc:dd:ee:ff']
+fl machine add home --local   # the controller itself, if it needs jobs
+fl status server              # 5 = offline / can't connect
 ```
 
 Host keys are checked strictly against `~/.ssh/known_hosts`. If `fl status` reports an
@@ -254,30 +253,30 @@ whatever answered. `~/.ssh/config` applies (aliases, ports, keys). `--mac` enabl
 
 ## Example
 
-The user says: "after lab reboots, the media stack on tank/media should come up; the
+The user says: "after server reboots, the media stack on tank/media should come up; the
 dataset is encrypted and I'll type the passphrase myself."
 
 ```bash
-fl job ls lab --json   # nothing yet for tank/media
+fl job ls server --json   # nothing yet for tank/media
 
-ssh root@lab 'zfs get -H -o value keystatus,mounted tank/media'   # see current state
+ssh root@server 'zfs get -H -o value keystatus,mounted tank/media'   # see current state
 
-fl job add lab unlock-media --mode manual --secret prompt --timeout 60 \
+fl job add server unlock-media --mode manual --secret prompt --timeout 60 \
   --description 'Load the ZFS key for tank/media' \
   --check '[ "$(zfs get -H -o value keystatus tank/media)" = available ]' \
   --run 'zfs load-key tank/media'
-fl job add lab mount-media --after unlock-media \
+fl job add server mount-media --after unlock-media \
   --check '[ "$(zfs get -H -o value mounted tank/media)" = yes ]' \
   --run 'zfs mount tank/media'
-fl job add lab media-stack --after mount-media --timeout 600 \
+fl job add server media-stack --after mount-media --timeout 600 \
   --check '[ -n "$(docker compose -f /tank/media/compose.yaml ps --status running -q)" ]' \
   --run 'docker compose -f /tank/media/compose.yaml up -d'
 
-fl config validate && fl run lab --dry-run
+fl config validate && fl run server --dry-run
 ```
 
 After the next reboot, the user gets a "manual job pending" notification (the daemon
-skips the two jobs after it). They run `fl run lab`, confirm, type the passphrase, and
+skips the two jobs after it). They run `fl run server`, confirm, type the passphrase, and
 that same run mounts the dataset and starts the stack.
 
 ## Report back
